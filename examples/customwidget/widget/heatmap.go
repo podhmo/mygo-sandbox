@@ -3,6 +3,7 @@ package widget
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,27 +11,17 @@ import (
 // 升目。mygo の chart パッケージにも無い。
 //
 // 升目は要素ではなく Painter で描くだけなので、どの升目の上にポインタが
-// あるかは PointerPosition から、どの升目を押したかは HandleInput の
-// 押した座標から、自分で計算する（hit test）。
+// あるか、どの升目を押したかは、イベントの座標から自分で計算する（hit test）。
 //
 //   - values[i] は 0〜1。i = 週*7 + 曜日
-//   - 升目をクリックすると *selected がその番号になる（-1 は無し）
+//   - 升目をクリックすると selected がその番号になる（-1 は無し）
 //   - フォーカス中は矢印キーで選択が動く
-//
-// 戻り値の 2 つ目はポインタの下の升目の番号（無ければ -1）。
-func Heatmap(c *ui.Context, values []float64, selected *int, label string) (ui.Element, int) {
+//   - hovered にはポインタの下の升目の番号が入る（無ければ -1）
+func Heatmap(values []float64, selected, hovered *ui.Signal[int], label string) ui.Element {
 	const cell, gap = 14, 3
-	t := c.Theme()
 	weeks := (len(values) + 6) / 7
 
-	box := ui.Box(c).
-		Size(float32(weeks)*(cell+gap)-gap, 7*(cell+gap)-gap).
-		Focusable().
-		Cursor(ui.CursorPointer).
-		Role(ui.RoleImage).
-		Label(label)
-
-	// ポインタの位置から升目を割り出す。升目の間（gap）は外れにする。
+	// 座標から升目を割り出す。升目の間（gap）は外れにする。
 	at := func(x, y float32) int {
 		col, row := int(x/(cell+gap)), int(y/(cell+gap))
 		if x < 0 || y < 0 || col >= weeks || row >= 7 {
@@ -44,54 +35,68 @@ func Heatmap(c *ui.Context, values []float64, selected *int, label string) (ui.E
 		}
 		return -1
 	}
-	hovered := -1
-	if x, y, over := box.PointerPosition(); over {
-		hovered = at(x, y)
+
+	box := ui.Box().
+		BaseStyle(s.Of(
+			s.Width(float32(weeks)*(cell+gap)-gap), s.Height(7*(cell+gap)-gap),
+			s.Cursor(s.CursorPointer),
+		)).
+		Focusable().
+		Role(ui.RoleImage).
+		Label(label).
+		Value(func() string {
+			i := selected.Get()
+			if i < 0 {
+				return ""
+			}
+			return fmt.Sprintf("week %d, day %d: %.0f%%", i/7+1, i%7+1, values[i]*100)
+		})
+
+	choose := func(i int) {
+		if i != selected.Peek() {
+			selected.Set(i)
+			box.SetChanged() // 呼ぶ側の OnChange に伝える
+		}
 	}
 
-	// クリックした升目は、押した瞬間の座標で決める。Clicked() のフレームの
-	// PointerPosition は、移動・押す・離すが 1 フレームの間にまとめて来ると
-	// （automation の click など）まだ升目の上を指していないことがある。
-	// HandleInput は次のフレームを待たずにイベントの座標を渡してくれるので、
-	// それを ui.Local（この要素がフレームをまたいで持つ状態）に覚えておく。
-	pressed := ui.Local(box, "pressed", func() int { return -1 })
-	box.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-			*pressed = at(ev.X, ev.Y)
+	// OnClick は座標をくれないので、押した位置を覚えておいてクリックで使う。
+	pressed := -1
+	box.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 {
+			pressed = at(ev.X, ev.Y)
 		}
-		return false // 取らずに流す。Clicked やフォーカスは通常どおり
+	})
+	box.OnClick(func() {
+		if pressed >= 0 {
+			choose(pressed)
+		}
+		pressed = -1 // Enter や Space の OnClick では何も選ばない
+	})
+	box.OnPointerMove(func(x, y float32) { hovered.Set(at(x, y)) })
+	box.OnHover(func(in bool) {
+		if !in {
+			hovered.Set(-1)
+		}
 	})
 
-	old := *selected
-	if box.Clicked() && *pressed >= 0 {
-		*selected = *pressed
-	}
-	move := func(d int) {
-		if *selected < 0 {
-			*selected = 0
-		} else if n := *selected + d; n >= 0 && n < len(values) {
-			*selected = n
+	step := map[ui.Key]int{ui.KeyDown: 1, ui.KeyUp: -1, ui.KeyRight: 7, ui.KeyLeft: -7}
+	box.OnKey(func(ev ui.KeyEvent) bool {
+		d, ok := step[ev.Key]
+		if !ok || ev.Mods != 0 {
+			return false
 		}
-	}
-	switch {
-	case box.Shortcut(0, ui.KeyDown):
-		move(1)
-	case box.Shortcut(0, ui.KeyUp):
-		move(-1)
-	case box.Shortcut(0, ui.KeyRight):
-		move(7)
-	case box.Shortcut(0, ui.KeyLeft):
-		move(-7)
-	}
-	if *selected != old {
-		box.SetChanged()
-	}
-	if *selected >= 0 {
-		box.Value(fmt.Sprintf("week %d, day %d: %.0f%%", *selected/7+1, *selected%7+1, values[*selected]*100))
-	}
+		if i := selected.Peek(); i < 0 {
+			choose(0)
+		} else if n := i + d; n >= 0 && n < len(values) {
+			choose(n)
+		}
+		return true
+	})
 
-	sel := *selected
+	// Draw は signal を追跡しない。Peek で読み、変わったら Effect から描き直しを頼む。
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		// s.Palette の色は描くときに決まる目印なので Mix できない。実際の色は p.Theme() にある
+		t := p.Theme()
 		for i, v := range values {
 			cr := ui.Rect{
 				X: r.X + float32(i/7)*(cell+gap),
@@ -100,12 +105,17 @@ func Heatmap(c *ui.Context, values []float64, selected *int, label string) (ui.E
 			}
 			p.Fill(cr, t.Surface.Mix(t.Accent, float32(v)), 3)
 			switch i {
-			case sel:
-				p.Stroke(cr, t.Text, 3, 2)
-			case hovered:
-				p.Stroke(cr, t.TextMuted, 3, 1)
+			case selected.Peek():
+				p.Border(cr, t.Text, 2, 3)
+			case hovered.Peek():
+				p.Border(cr, t.TextMuted, 1, 3)
 			}
 		}
 	})
-	return box, hovered
+	ui.Effect(func() {
+		selected.Get()
+		hovered.Get()
+		box.Repaint()
+	})
+	return box
 }

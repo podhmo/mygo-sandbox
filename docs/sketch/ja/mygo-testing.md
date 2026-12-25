@@ -1,5 +1,13 @@
 # mygo のテストの仕方とスクリーンキャプチャ（nsgo と比べて）
 
+> **v0.7.4 での記録。** 1.0 ベータでは次が変わった（[mygo-v1.md](./mygo-v1.md)）。
+>
+> - Tester でも `c.Post` が使えるので、goroutine の読み込みを同期に差し替えなくてよい
+> - クリップボードは `c.Services()` ではなく `c.WriteClipboard`。`tt.Clipboard()` で読めるのは同じ
+> - 座標は `ui.Point` で渡す（`tt.ClickAt(ui.Point{X: x, Y: y})`）。`Move` は `MoveTo`、`SetSize` は `Resize`
+> - automation の `act` を続けて送っても押下は失われない。`idle` は `tree` を読む前にだけ要る
+> - E2E の終了はメニューの Quit ではなくシグナルにした（Linux の窓にはメニューバーが無い）
+
 [nsgo.md](./nsgo.md) で nsgo を試したときに「テストを実ウィンドウでも動かせる」のが楽だったので、mygo 側で同じことがどこまでできるかを調べ直した記録。あわせて、窓の見た目をどうやって画像にしているか（スクリーンキャプチャ）も調べた。
 
 - 環境: macOS 15.8.1 (arm64), Go 1.27.3, mygo v0.7.4（2026-11-06 時点でもこれが最新）

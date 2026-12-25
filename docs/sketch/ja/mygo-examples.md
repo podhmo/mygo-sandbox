@@ -1,5 +1,7 @@
 # mygo の examples を動かして分かった必要事項
 
+> **v0.7.4 での記録。** examples と agent-history は 1.0 ベータに書き換えたので、下の API（`c.Key`、`Clicked()`、`ListState` など）は今のコードには出てこない。今の書き方は [mygo.md](./mygo.md)、書き換えで分かったことは [mygo-v1.md](./mygo-v1.md)。環境・構成・配布についての項目は、1.0 では確かめ直していない。
+
 [mygo.md](./mygo.md) の調査をもとに `examples/` に Native UI のサンプルを 3 つ書き、テスト・起動・パッケージ化まで試した記録。
 
 - 環境: macOS 15.8.1 (arm64), Go 1.27.3, mygo v0.7.4, Bun なし

@@ -70,7 +70,6 @@ func (c *client) tree() []node {
 func start(t *testing.T) *client {
 	t.Helper()
 	dir := t.TempDir()
-	// メニューのアプリ名は実行ファイル名（mygo.json が無いとき）になる。
 	bin := filepath.Join(dir, "counter")
 	build := exec.Command("go", "build", "-tags", "e2e", "-o", bin, ".")
 	build.Stderr = os.Stderr
@@ -85,6 +84,9 @@ func start(t *testing.T) *client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		// メニューの Quit は macOS にしか無い（Linux の窓にはメニューバーが無い）ので、
+		// シグナルで終わらせる。Windows では届かず、下の Kill になる。
+		cmd.Process.Signal(os.Interrupt)
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 		select {
@@ -127,12 +129,11 @@ func TestCounterE2E(t *testing.T) {
 	c.call("idle", map[string]any{"timeout": 5000})
 
 	// Key を付けた要素は tree の key で見つかり、act で押せる。
-	// immediate mode なので、次のフレームの前に同じボタンを 2 回押すと
-	// Clicked() は 1 回しか見えない。act ごとに idle で描き終わるのを待つ。
+	// tree は最後に描いたフレームを返すので、読む前に idle で描き終わるのを待つ。
 	for _, key := range []string{"inc", "inc", "dec", "inc"} {
 		c.call("act", map[string]any{"key": key, "action": "press"})
-		c.call("idle", map[string]any{"timeout": 5000})
 	}
+	c.call("idle", map[string]any{"timeout": 5000})
 	nodes := c.tree()
 	if len(nodes) == 0 || nodes[0].Role != "text" || nodes[0].Label != "2" {
 		t.Errorf("after pressing: %+v", nodes)
@@ -174,7 +175,4 @@ func TestCounterE2E(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-
-	// アプリのメニューから終了する（macOS ではアプリ名のメニュー）。
-	c.call("menu", map[string]any{"path": []string{"counter", "Quit counter"}})
 }

@@ -1,5 +1,19 @@
 # mygo のカスタム widget 調査メモ
 
+> **v0.7.4 での記録。** 層の分け方（組み合わせる / base / 描く / 入力 / 外に伝える）は 1.0 でも同じだが、書き方が変わった。[`examples/customwidget/`](../../../examples/customwidget) は 1.0 ベータの書き方になっている。
+>
+> | v0.7.4 | 1.0 ベータ |
+> |---|---|
+> | `func Knob(c *ui.Context, v *float64, ...)` | `func Knob(v *ui.Signal[float64], ...)` |
+> | `box.Dragged()` | `OnPointer`。押している間は `PointerMove` が届くので、差分は自分で取る |
+> | `box.Shortcut(0, ui.KeyUp)` | `OnKey(func(ev ui.KeyEvent) bool)`。処理したら true |
+> | `box.PointerPosition()` | `OnPointerMove` と `OnHover`（外れたとき） |
+> | `HandleInput` で押した座標を覚える | `OnPointer` の `PointerPress` で覚え、`OnClick` で使う |
+> | `ui.Local` | 関数の中の変数や signal（関数は 1 回しか動かないので、そのまま残る） |
+> | `chip.Hovered()` や `*on` で見た目を分岐 | `s.Hover(...)` / `s.Checked(...)` |
+> | `Draw` の外で値を写しておく | `Draw` の中で `Peek`。変わったら `ui.Effect` から `Repaint()` |
+> | `p.Stroke(r, color, radius, width)` | `p.Border(r, color, width, radius)`。**最後の 2 つが逆** |
+
 mygo に無い部品を自分で作れるか、作るならどう書くかの調査と、実際に作って動かした記録。
 
 - 環境: macOS 15.8.1 (arm64), Go 1.27.3, mygo v0.7.4

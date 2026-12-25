@@ -1,16 +1,16 @@
 package main
 
 import (
-	"image/png"
-	"os"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/podhmo/mygo-sandbox/internal/uitest"
 )
 
 func TestTodo(t *testing.T) {
-	a := &app{}
+	a := newApp()
 	tt := ui.NewTester(a.view, 420, 480)
+	uitest.Check(t, tt)
 
 	// AutoFocus された入力にタイプして Enter
 	tt.Type("buy milk")
@@ -20,36 +20,27 @@ func TestTodo(t *testing.T) {
 	if err := tt.Click("Add"); err != nil {
 		t.Fatal(err)
 	}
-	if len(a.items) != 2 {
-		t.Fatalf("items=%v texts=%q", a.items, tt.Texts())
+	if len(a.items.Peek()) != 2 {
+		t.Fatalf("items=%v texts=%q", a.items.Peek(), tt.Texts())
 	}
-	if !tt.HasText("2 / 2 remaining") {
+	if !tt.HasExactText("2 / 2 remaining") {
 		t.Errorf("texts=%q", tt.Texts())
 	}
 
 	if err := tt.Click("buy milk"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.items[0].done || !tt.HasText("1 / 2 remaining") {
-		t.Errorf("items=%v texts=%q", a.items, tt.Texts())
+	if !a.items.Peek()[0].done.Peek() || !tt.HasExactText("1 / 2 remaining") {
+		t.Errorf("items=%v texts=%q", a.items.Peek(), tt.Texts())
 	}
 
 	if err := tt.Click("Delete write docs"); err != nil {
 		t.Fatal(err)
 	}
-	if len(a.items) != 1 || !tt.HasText("0 / 1 remaining") {
-		t.Errorf("items=%v texts=%q", a.items, tt.Texts())
+	if len(a.items.Peek()) != 1 || !tt.HasExactText("0 / 1 remaining") {
+		t.Errorf("items=%v texts=%q", a.items.Peek(), tt.Texts())
 	}
 
 	// SNAPSHOT=path を渡すとウィンドウ無しで描画したフレームを PNG で保存する
-	if p := os.Getenv("SNAPSHOT"); p != "" {
-		f, err := os.Create(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer f.Close()
-		if err := png.Encode(f, tt.Image()); err != nil {
-			t.Fatal(err)
-		}
-	}
+	uitest.Snapshot(t, tt)
 }

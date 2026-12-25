@@ -1,6 +1,6 @@
-# mygo 1.0 beta の調査メモ（ファイルビューアの移植から）
+# mygo 1.0 beta の調査メモ
 
-ブラウザ UI のファイルビューア [folio](https://github.com/podhmo/folio) の本文表示を mygo の native UI で書き直してみて、分かったことの記録。[mygo.md](./mygo.md) など他のメモは v0.7.4（immediate mode）が対象で、UI の書き方は 1.0 と互換がない。
+ブラウザ UI のファイルビューア [folio](https://github.com/podhmo/folio) の本文表示を mygo の native UI で書き直してみて、分かったことの記録。[mygo.md](./mygo.md) に 1.0 の書き方をまとめてある。後半は、このリポジトリの examples と agent-history を v0.7.4 から移したときの記録。
 
 - 環境: Ubuntu 24.04 (amd64), Go 1.27.5, mygo v1.0.0-beta.16、Xvfb の仮想画面、GPU なし
 - 日付: 2026-12-25
@@ -20,7 +20,7 @@
 | Linux の依存 | GTK 3 | **GTK 4.14 以上**（Ubuntu 24.04 は `libgtk-4-1`）。無いと起動時に終了する |
 
 - バージョンは v0.7.4（11/1）→ v0.11.1（12/2）→ v1.0.0-beta.1（12/7）→ beta.16（12/25）。`@latest` は正式版を優先するので v0.11.1 になる。1.0 を試すにはバージョンを明示する。
-- `mygo migrate-ui` が機械的な書き換えをする。このリポジトリの例ではまだ試していない。
+- `mygo migrate-ui` が機械的な書き換えをする。このリポジトリで試した結果は「0.x のコードを移す」に書いた。
 
 ## 長い本文は List ではなくコードエディタに載せる
 
@@ -68,6 +68,45 @@
 3 万行をホイールで送ったときの組み立てと描画命令の生成は、`MYGO_FRAME_STATS=all` で中央値 0.4 ms、最大 1.6 ms。画面への転送は含まない。
 
 バイナリは約 25 MB（strip なし。mygo を使わない同じツールは 12 MB）。
+
+## 0.x のコードを移す（examples と agent-history）
+
+v0.7.4 で書いた 4 つの examples と agent-history を beta.16 に移した。機能は減らしていない。
+
+### 進め方
+
+1. go.mod を上げる **前に** `go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.16 migrate-ui .` で対象を見る。`-write` を付けると書き換える。先にライブラリだけ `go get` で上げると、`go tool mygo` は `missing go.sum entry` で動かない（`go mod tidy` で直る）。
+2. `migrate-ui` は 8 ファイルを書き換え、69 個の TODO を残した。そのままではビルドは通らなかった。スタイルの対応（`.Padding(16).Gap(8)` → `.Style(s.Padding(16), s.Gap(8))`）を知るには便利だが、状態の持ち方は人が決めるしかない。今回は出力を参考にして書き直した。
+3. `import` の直後が関数のコメントだったファイル（`chip.go`）では、コメントが `import` の括弧の中に移った。`-write` の後は差分を見る。
+4. `go tool mygo vet <dir>` と、テストの `Untracked` / `OwnedWrites` で仕上げる。`OwnedWrites` は、view の本体で `loading.Set(true)` していたのを実際に見つけた（最初の値として渡すように直した）。
+
+### agent-history で変わったこと
+
+| v0.7.4 | 1.0 ベータ |
+|---|---|
+| `app` のフィールドと `filter()` の呼び出し | signal と、そこから計算する `ui.NewMemoFunc(a.filter, slices.Equal)`。呼び忘れが起きない |
+| `ui.ListState` と行番号での選択 | `ui.List(rows, key, row).Select(selected)`。選択は key なので、絞り込みを戻すと選択も戻る |
+| 毎フレーム `selected` を見て読み込む | `ui.Watch(selected.Get, ...)` |
+| `loadEntries` を関数フィールドにしてテストで差し替え | 差し替え無し。goroutine のままテストする |
+| 開閉状態の `[]bool` | 項目ごとの `*ui.Signal[bool]` |
+| `c.Services().WriteClipboard` | `c.WriteClipboard` |
+
+- **読み直す間、一覧は作り直さずに `Hidden` で隠す**。`Hidden` は中身を残すので、マスクを切り替えて会話を読み直しても、読んでいた位置に戻る。隠している間はマスク前の内容も見えない（どちらもテストで確かめた）。
+- 選択中の行の文字色は、上書きしなければリストが背景に合わせて決める。一覧にフォーカスが無いと選択の背景は灰色になるので、`AccentText` を決め打ちすると読みにくくなる。
+- モデルに置く memo は view の外（`newApp`）で作る。view の中で作った memo は、その view と一緒に終わる。
+- 見た目は v0.7.4 とほぼ同じになった。違いは文字や間隔の数ピクセル程度。
+
+### 数字
+
+| | v0.7.4 | 1.0.0-beta.16 |
+|---|---:|---:|
+| counter のバイナリ（`go build`、linux/amd64） | 14.1 MB | 15.6 MB |
+| agent-history のバイナリ（同上） | 21.6 MB | 25.9 MB |
+
+### 確認したこと
+
+- Linux（Xvfb）: `go test ./...`、`-race`、`mygo vet`。実ウィンドウは counter と customwidget の E2E を 4 回ずつ。agent-history（testdata で起動）、todo、async も automation で一通り操作した
+- macOS と Windows: `CGO_ENABLED=0` でのビルドだけ
 
 ## 未確認
 
