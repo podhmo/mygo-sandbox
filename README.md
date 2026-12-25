@@ -7,7 +7,7 @@
 - Go 1.27.3 以上
 - Linux では GTK 4.14 以上（Ubuntu 24.04 以降なら `sudo apt install libgtk-4-1`）。`go test ./...` だけなら不要
 
-mygo は 1.0.0 のベータ版（v1.0.0-beta.16）を使っている。`@latest` は 0.x になるので、上げるときはバージョンを明示する。
+mygo は 1.0.0 のベータ版（v1.0.0-beta.16）を使っている。`@latest` は古い正式版になるので、上げるときはバージョンを明示する。
 
 ## 中身
 
@@ -31,10 +31,10 @@ go tool mygo build apps/agent-history  # .app / .dmg を作る
 
 ## 調査メモ
 
-- [mygo.md](docs/sketch/ja/mygo.md): mygo の概要と書き方（1.0 ベータ）
-- [mygo-examples.md](docs/sketch/ja/mygo-examples.md): examples やアプリを作って分かったこと（v0.7.4 での記録）
-- [mygo-testing.md](docs/sketch/ja/mygo-testing.md): mygo のテストの仕方（Tester と automation プラグインでの実ウィンドウ E2E）とスクリーンキャプチャ。nsgo との比較（v0.7.4 での記録）
-- [mygo-custom-widgets.md](docs/sketch/ja/mygo-custom-widgets.md): mygo に無い部品の作り方（Draw・入力・base・アクセシビリティ）と、作って動かした記録（v0.7.4 での記録。1.0 との対応表付き）
-- [mygo-v1.md](docs/sketch/ja/mygo-v1.md): mygo 1.0 beta の調査メモ（0.x との違い、長い本文の表示、はまりどころ、計測、このリポジトリを移した記録）
+- [mygo.md](docs/sketch/ja/mygo.md): mygo の概要と書き方
+- [mygo-examples.md](docs/sketch/ja/mygo-examples.md): examples やアプリを作って分かったこと
+- [mygo-testing.md](docs/sketch/ja/mygo-testing.md): テストの仕方（Tester と automation プラグインでの実ウィンドウ E2E）とスクリーンキャプチャ
+- [mygo-custom-widgets.md](docs/sketch/ja/mygo-custom-widgets.md): mygo に無い部品の作り方（Draw・入力・base・アクセシビリティ）
+- [mygo-code-editor.md](docs/sketch/ja/mygo-code-editor.md): コードエディタで長い本文を表示する（はまりどころ、計測）
 - [guigui.md](docs/sketch/ja/guigui.md): guigui（Ebitengine 上の GUI フレームワーク）の調査と agent-history の試作。mygo / nsgo との比較
 

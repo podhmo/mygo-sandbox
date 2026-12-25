@@ -19,10 +19,10 @@
 
 | | mygo (Native UI) | nsgo |
 |---|---|---|
-| 描画 | **自前で GPU に描く**（Metal / D3D11 / OpenGL）。即時モード風 (`ui.Text(c, ...)` を毎フレーム呼ぶ) | **OS のネイティブビューに描かせる**（macOS は NSView/CALayer + CoreText、Windows は Direct2D/DirectWrite、Linux は GTK4/Pango/Cairo、Web は DOM）。保持モード + signal |
+| 描画 | **自前で GPU に描く**（Metal / D3D11 / Vulkan。GPU が無ければ CPU）。保持モード + signal | **OS のネイティブビューに描かせる**（macOS は NSView/CALayer + CoreText、Windows は Direct2D/DirectWrite、Linux は GTK4/Pango/Cairo、Web は DOM）。保持モード + signal |
 | OS への到達 | purego（cgo なし） | macOS / Linux も purego、Windows は syscall + COM。macOS は `CGO_ENABLED=0` で動く。iOS だけ Xcode のリンカのため cgo |
-| UI の書き方 | `func view(c *ui.Context)` が毎回呼ばれる。状態は普通の Go の変数 | component は **1 回だけ** 実行される。状態は `core.Signal`、変わる部分は `ContentFunc` / `ClassFunc` / `StyleFunc` などの関数で渡す（SolidJS 風） |
-| 別 goroutine から | `win.Update(func(){...})` | `cx.Post(func(){...})` |
+| UI の書き方 | view は **1 回だけ** 実行される。状態は `ui.NewSignal`。プロパティに値・signal・関数のどれでも渡せる（`ui.Text("a")` / `ui.Text(sig)` / `ui.Text(func() string {...})`） | component は **1 回だけ** 実行される。状態は `core.Signal`、変わる部分は `ContentFunc` / `ClassFunc` / `StyleFunc` などの関数で渡す（どちらも SolidJS 風） |
+| 別 goroutine から | `c.Post(func(){...})` | `cx.Post(func(){...})` |
 | テスト | `ui.NewTester`（ウィンドウ無し）。実ウィンドウは automation プラグインでソケット越しに別途書く（[mygo-testing.md](./mygo-testing.md)） | `nsgotest.Start`（ウィンドウ無し）。さらに `go tool nsgo test -target macos` で **同じテストを実ウィンドウ・ネイティブ入力で** 走らせられる |
 | 設定ファイル | `mygo.json`（無くてもよい） | `nsgo.yaml`（`dev` / `build` には **必須**） |
 
@@ -30,7 +30,7 @@ GPU は「画面全体を自前で描く」用途ではなく、`Shader`（Go �
 
 ## 事前準備（必要なもの）
 
-mygo は「Go さえあれば良い（Linux は GTK3）」だったが、nsgo は **macOS だけなら同じくらい楽、それ以外とアイコン周りで差が出る**。
+**macOS だけなら mygo と同じくらい楽で、アイコン周りで差が出る**。Linux は mygo も nsgo も GTK 4.14 以上が要る。
 
 | 用途 | 必要なもの | 試した結果 |
 |---|---|---|
@@ -40,7 +40,7 @@ mygo は「Go さえあれば良い（Linux は GTK3）」だったが、nsgo �
 | **Icon Composer の `.icon` アイコン** | **Xcode 本体の `actool`**。`nsgo build` だけでなく **`nsgo dev` も失敗する** | gallery が `the icon needs Xcode's actool` で落ちた。`assets/AppIcon*.icon` を退避して `Icon.png` に落ちるようにしたら動いた |
 | iOS（実機・シミュレータ） | Xcode 本体。実機は Apple ID・Developer Mode | 未検証 |
 | Windows | Go だけ（WebView を使うなら WebView2） | クロスビルドのみ OK |
-| Linux | **GTK 4.14 以上・Pango・Cairo**（purego で dlopen するので cgo は不要）。WebView は WebKitGTK 6.0、動画は GStreamer | クロスビルドのみ OK（`CGO_ENABLED=0` でも通る）。mygo は GTK 3 だったので要求が上がる |
+| Linux | **GTK 4.14 以上・Pango・Cairo**（purego で dlopen するので cgo は不要）。WebView は WebKitGTK 6.0、動画は GStreamer | クロスビルドのみ OK（`CGO_ENABLED=0` でも通る）。mygo も同じ GTK 4.14 以上 |
 | Android | 実機・エミュレータに入れるには `adb`。`android_x64` には NDK（cgo が要る） | 未検証 |
 | Web | ブラウザ。`nsgo test -target web` は Chrome / Chromium / Edge | 未検証 |
 | TSX のアプリ | 追加の準備なし（Node / Bun 不要） | `examples/tsx` は Go だけで動いた |
@@ -80,7 +80,7 @@ examples の中身:
 `apps/agent-history` は UI（`main.go`, mygo）とドメイン（`internal/history`, `redact`, `claudecode` / `codex` / `devin` / `opencode`）が分かれているので、**ドメインはそのまま、UI だけ nsgo で書き直す**。
 
 - Go の `internal` の規則で `apps/agent-history/internal/...` は `apps/agent-history/` 配下からしか import できない。そのため試作は `apps/agent-history/nsgo/`（別の main パッケージ）に置いた。
-- 同じ go.mod に mygo と nsgo が同居できるか → **できた**。purego が v0.11.1 → v0.11.2 に上がるが、mygo 側の既存テストも通る。`go get -tool` で CLI を登録すると goja / esbuild などが indirect に増える。
+- 同じ go.mod に mygo と nsgo が同居できる（互いのテストも通る）。`go get -tool` で CLI を登録すると goja / esbuild などが indirect に増える。
 
 ### 試作（`apps/agent-history/nsgo/`）
 
@@ -94,30 +94,30 @@ go tool nsgo build -target macos_arm64 apps/agent-history/nsgo  # .app (16 MB, 4
 最初は `base`（見た目なし）と Tailwind クラスで組み、そのあと **`ui` パッケージ（Onevra のテーマ）の部品に置き換えて見た目を整えた**。
 
 実装したもの: **元の mygo 版の機能はひととおり**。セッション一覧（プロジェクト＝作業ディレクトリごとの見出し付き、仮想化リスト、クリックと矢印キーで選択）、検索、エージェントでの絞り込み（件数つき、狭いとドロップダウン）、会話を別 goroutine で読み込んで表示、ヘッダーのメタ情報（エージェント・パス・ブランチ・期間・prompt 数・サイズ）、Copy resume command / Copy session ID、Copy as Markdown のメニュー（3 段階）、Tools / Thinking の表示切り替え（既定は非表示）、ツール呼び出し・Thinking・Summary の折りたたみ、作業中に送った発言（`Queued`）の表示、Notice の 1 行表示、会話の読み込みエラーの表示、マスクの切り替え、サイドバーの開閉と幅の変更、パスのホームを `~` に縮める表示。
-元に無くて増えたもの: サイドバーの開閉、行ごとのエージェントのバッジ、`nsgo test -target macos` での実ウィンドウのテスト。（いずれも「元の mygo 版のアプリに無かった」もの。mygo でもバッジは `ui.Badge`、実ウィンドウのテストは automation プラグインで作れる。サイドバーの開閉だけは mygo に部品が無い。下の「mygo 側の対応状況の確認」）
+mygo 版に無いもの: サイドバーの開閉、行ごとのエージェントのバッジ（mygo 版は色の丸）、`nsgo test -target macos` での実ウィンドウのテスト。はじめの 2 つは mygo でも作れる（`ui.Split` の `Collapsed`、`ui.Badge`）。
 
 対応表（右が `ui` 版で使ったもの）:
 
 | 元 (mygo) | nsgo での書き方 |
 |---|---|
-| `app` 構造体のフィールド + 毎フレーム描画 | `core.NewSignal` / `NewSignalFunc`（slice は比較できないので常に通知する equal を渡す）、絞り込みは `core.NewMemoFunc` |
-| `ui.Split(&w, ...)` | `ui.SidebarShell{Sidebar, SidebarFooter, Header, Actions, Content, Open, Width, ...}`。サイドバーの開閉ボタン、ドラッグでの幅変更、ヘッダーまで付く。gallery と同じ外枠 |
-| `ui.List` + `ui.ListState`（`Selected *int`） | `ui.List{Selection: ui.NewSelection(cx, false), Key, Row, RowLabel}`。選択中の行の色、**矢印キー・Home/End・ページキーでの移動** が付く。選択は key で持つ。選択の変化は `cx.Effect(func(){ selection.Keys() ... })` で拾って会話を読み込む |
-| `ui.SearchField(c, &a.query)` | `ui.Input{Input: base.Input{Value: query.Get, OnChange: query.Set, Placeholder}}`（`base.Input` を包む） |
-| `ui.Segmented`（エージェント選択） | 幅が足りるときは `ui.Segmented[string]{Options: []ui.Option[string]{{Value, Label, Count}}, Value, OnChange, Small, Compact}`（`Count` で件数を横に出せる）、狭いときは `ui.Select[string]` に切り替える（下記 11） |
+| `ui.NewSignal` / `ui.NewSignalFunc`、絞り込みは `ui.NewMemoFunc` | `core.NewSignal` / `NewSignalFunc`（slice は比較できないので常に通知する equal を渡す）、絞り込みは `core.NewMemoFunc` |
+| `ui.Split(width, first, second)` | `ui.SidebarShell{Sidebar, SidebarFooter, Header, Actions, Content, Open, Width, ...}`。サイドバーの開閉ボタン、ドラッグでの幅変更、ヘッダーまで付く。gallery と同じ外枠 |
+| `ui.List(rows, key, row).Select(selected)` | `ui.List{Selection: ui.NewSelection(cx, false), Key, Row, RowLabel}`。選択中の行の色、**矢印キー・Home/End・ページキーでの移動** が付く。選択は key で持つ。選択の変化は `cx.Effect(func(){ selection.Keys() ... })` で拾って会話を読み込む |
+| `ui.SearchField(query)` | `ui.Input{Input: base.Input{Value: query.Get, OnChange: query.Set, Placeholder}}`（`base.Input` を包む） |
+| `ui.Select`（エージェント選択） | 幅が足りるときは `ui.Segmented[string]{Options: []ui.Option[string]{{Value, Label, Count}}, Value, OnChange, Small, Compact}`（`Count` で件数を横に出せる）、狭いときは `ui.Select[string]` に切り替える（下記 11） |
 | `ui.Checkbox` | `ui.Checkbox{Text, Checked, OnChange}` |
 | `markdown.View` | `ui.TextView{MarkdownFunc, Selectable: true}`（`textview.TextView` に ui の文字・色を当てたもの）。GitHub 風の Markdown、コードのハイライト（`highlight.New(cx)`）、ストリーミング表示まである |
 | 種類の表示 | `ui.Badge{TextFunc, ToneFunc}`（`ToneAccent` / `ToneInfo` / `ToneDanger` …） |
 | `ui.Button` | `ui.Button{Text, Icon: lucide.Copy, Variant: ui.ButtonSecondary, Small: true}`。アイコンは同梱の Lucide |
-| `ui.MenuButton(c, "Copy as Markdown", func(m){ m.Item(...).Chosen() })` | `ui.Menu{Trigger: ui.Button{...}, Children: []core.Node{ui.MenuItem{Text, Disabled, OnSelect}}}`。`Trigger` のボタンの `OnPress` / `Disabled` は使われないので、読み込み中に選べなくするのは各 `MenuItem.Disabled` で行う。テストでは `app.Press("id:copy")` で開いて `app.Press("role:menuitem Prompts only")` で選ぶ |
-| `ui.Collapsible(c.Key(i), title, &a.open[i], ...)` | `ui.Collapsible{Trigger: []core.Node{ui.Icon(lucide.Wrench, ...), ...}, Open, OnOpenChange, Content}`。行のセルは使い回されるので、開閉状態は行ではなくアプリ側に `map[entries の index]bool` の signal で持つ（セッションを読み込むたびに空にする） |
-| `ListState.Header`（見出しの行を選択で飛ばす） | `ui.List` には無いので、`cx.Effect` で選択を見て、見出しの行が選ばれたら動いてきた向きの隣のセッションに `selection.Set` し直す |
-| `a.shown`（表示する entries の index を毎回作り直す） | `core.NewMemoFunc` で `entries` と `showTools` / `showThinking` から作る。チェックボックスを切り替えると List の件数と行が更新される |
+| `ui.MenuButton("Copy as Markdown", func(m *ui.Menu) {...})` | `ui.Menu{Trigger: ui.Button{...}, Children: []core.Node{ui.MenuItem{Text, Disabled, OnSelect}}}`。`Trigger` のボタンの `OnPress` / `Disabled` は使われないので、読み込み中に選べなくするのは各 `MenuItem.Disabled` で行う。テストでは `app.Press("id:copy")` で開いて `app.Press("role:menuitem Prompts only")` で選ぶ |
+| `ui.Collapsible(title, open, fn)` | `ui.Collapsible{Trigger: []core.Node{ui.Icon(lucide.Wrench, ...), ...}, Open, OnOpenChange, Content}`。行のセルは使い回されるので、開閉状態は行ではなくアプリ側に `map[entries の index]bool` の signal で持つ（セッションを読み込むたびに空にする） |
+| List の `Header`（見出しの行を固定し、選択で飛ばす） | `ui.List` には無いので、`cx.Effect` で選択を見て、見出しの行が選ばれたら動いてきた向きの隣のセッションに `selection.Set` し直す |
+| `ui.NewMemoFunc(a.shown, slices.Equal)`（表示する項目） | `core.NewMemoFunc` で `entries` と `showTools` / `showThinking` から作る。チェックボックスを切り替えると List の件数と行が更新される |
 | `ui.Spinner` | `ui.Spinner{Label}` |
-| `win.Update(func(){...})` | `cx.Post(func(){...})`（どの goroutine から呼んでもよい） |
-| `mygo.Clipboard.WriteText`（その後 mygo 版も `c.Services().WriteClipboard` に変えた） | `cx.SetClipboard(text)`。テストでは `app.Clipboard` で中身を見られるので、**差し替え用の関数フィールドが要らない** |
+| `c.Post(func(){...})` | `cx.Post(func(){...})`（どの goroutine から呼んでもよい） |
+| `c.WriteClipboard(text)`（テストでは `tt.Clipboard()`） | `cx.SetClipboard(text)`（テストでは `app.Clipboard`） |
 
-テスト（`main_test.go`）で確かめたこと: 一覧の表示、マスクで一覧のタイトルが伏せられる、検索とエージェントの絞り込みで件数が変わる、行のクリックと矢印キーで会話が切り替わる、Markdown の見出しが出る、コピーした Markdown の中身、マスクのチェックボックスが最初からオン、マスクを外すと本文のメールアドレスが出る、コピーの粒度（Prompts only では返答が入らない）、Tools / Thinking が既定で隠れていて切り替えで出入りする、`Entries` がエラーを返したときにエラーと読めたぶんの両方が出る、ツール・Thinking・Summary が畳まれていて開ける、作業中の発言と Notice の表示、プロジェクト見出しとホームの `~` 表示、メタ情報、ID と再開コマンドのコピー（再開できないエージェントにはボタンが無い）、矢印キーで見出しの行を飛ばす（計 8 テスト、ほかにスクロールのテスト 1 つ）。読み込みは goroutine + `cx.Post` のままで、テスト側は `app.WaitFor("text:3 sessions", 5*time.Second)` で待つだけでよかった（mygo 版では読み込みを同期にする差し替えを入れていた）。
+テスト（`main_test.go`）で確かめたこと: 一覧の表示、マスクで一覧のタイトルが伏せられる、検索とエージェントの絞り込みで件数が変わる、行のクリックと矢印キーで会話が切り替わる、Markdown の見出しが出る、コピーした Markdown の中身、マスクのチェックボックスが最初からオン、マスクを外すと本文のメールアドレスが出る、コピーの粒度（Prompts only では返答が入らない）、Tools / Thinking が既定で隠れていて切り替えで出入りする、`Entries` がエラーを返したときにエラーと読めたぶんの両方が出る、ツール・Thinking・Summary が畳まれていて開ける、作業中の発言と Notice の表示、プロジェクト見出しとホームの `~` 表示、メタ情報、ID と再開コマンドのコピー（再開できないエージェントにはボタンが無い）、矢印キーで見出しの行を飛ばす（計 8 テスト、ほかにスクロールのテスト 1 つ）。読み込みは goroutine + `cx.Post` のままで、テスト側は `app.WaitFor("text:3 sessions", 5*time.Second)` で待つだけでよかった。
 
 ### 書いてみて分かったこと
 
@@ -134,7 +134,7 @@ go tool nsgo build -target macos_arm64 apps/agent-history/nsgo  # .app (16 MB, 4
 12. **種類で形が違う行は `core.Dynamic` で作り直す**。会話の 1 行は User（枠付き）/ アシスタント（Markdown）/ ツール（折りたたみ）/ Notice（1 行）で構造が違う。`…Func` で中身だけ差し替える書き方では書きにくいので、行全体を `core.Dynamic(func(cx){ ... })` にし、`shown.Get()` と `r.Index()` を読んで、そのときの発言から静的な値で組み立てた。表示する発言が変わったときだけ作り直される。サイドバーの見出しとセッションの 2 種類は `core.Show{When: 見出しか}` で出し分けた（`When` が変わったときだけ作り直す）。
 13. **テストのセレクタの細かい規則**: `text:` は **部分一致**（`text:hello world` は「Go で hello world」にも当たる）で、`text:"…"` が全体の一致、`text:/…/` は **正規表現**（なので `text:/tmp/demo` は「'e' is not a regular expression flag」で落ちる。`text:"/tmp/demo"` と書く）。`id:entry-1 >> text:"Thinking"` のように ` >> ` で入れ子にでき、ヘッダーの Thinking チェックボックスと折りたたみの Thinking を区別できた。`ui.Collapsible` の `TestID` は外側の箱に付き、押せるのは中のトリガーなので、`app.Press("id:entry-5")` は「no pressable view」になる（トリガーの文字か ` >> ` で指定する）。
 14. **リストには `MinHeight: core.Pt(0)` を付ける**（実データで「スクロールするとすぐ先頭に戻される」と言われて気づいた）。`ui.List{Style: core.Style{FlexGrow: 1}}` だけだと、flex の子の既定の最小高さ（CSS の `min-height: auto` と同じく中身の高さ）が効いて、リストが **全行の高さ（200 件で 11548pt）まで伸びる**。リスト自身のスクロール範囲は 0 になり、はみ出した分は外側で切られるだけなので、macOS ではトラックパッドで動かしても弾性スクロールで先頭に跳ね返される。仮想化も実質効かず、全行のセルが作られていたはず。`FlexShrink: 1, MinHeight: core.Pt(0)` を付けたら窓の高さに収まり、リストの中でスクロールするようになった。間に挟んだ `core.View{FlexGrow: 1}` にも同じ指定が要る。`TestLongListsScroll`（`scroll_test.go`）で、200 件の一覧と 400 発言の会話でリストが窓より高くならないことと、スクロール位置が保たれることを確かめている（修正を外すとこのテストは落ちる）。`-target macos` ではネイティブのスクロール入力になるので、移動量は指定どおりにならない（2000 を指定して 1919）。
-15. 実行ファイルのサイズは mygo 版 21.6 MB / nsgo 版 24.9 MB（`go build`、どちらもドメイン込み、`base` 版で計測）。`.app` は nsgo が stripped で 16 MB。
+15. 実行ファイルのサイズは nsgo 版 25.2 MB / mygo 版 25.9 MB（`go build`、linux/amd64、どちらもドメイン込み）。macOS の `.app` は nsgo が stripped で 16 MB。
 
 ### 移行するなら
 
@@ -143,37 +143,25 @@ go tool nsgo build -target macos_arm64 apps/agent-history/nsgo  # .app (16 MB, 4
 - プロジェクト見出しをスクロール中も上に残したいなら `core.List` の `StickyHeaderIndicesFunc` が使えそう（`ui.List` には無いので、選択やキー操作を自前で持つことになる。未検証）。
 - ドメイン層は UI 非依存なので、mygo 版と nsgo 版を並べて保守できる（今回の構成）。
 
-## mygo 側の対応状況の確認
+## mygo と比べて
 
-この文書で mygo を引き合いに出している箇所を、mygo v0.7.4 のドキュメント（モジュール同梱の `docs/`）と実際の動作で確かめ直した（2026-11-06）。「nsgo にはあって mygo には無い」と読める書き方をしていたもののうち、実は mygo にもあったものが多い。テストとスクリーンキャプチャの詳細は [mygo-testing.md](./mygo-testing.md)。
+mygo v1.0.0-beta.16 で確かめた違い（2026-12-25）。どちらも保持モード + signal なので、書き方の考え方はほぼ同じ。
 
-| 箇所 | この文書での書き方 | mygo の実際 |
+| | mygo | nsgo |
 |---|---|---|
-| 描画方式の表の下 | 見た目が OS 標準（テキスト選択、IME、アクセシビリティ）になるのが nsgo の利点 | mygo も **自前で実装している**: テキスト選択（Markdown はブロックをまたいで選べる）、IME の変換（`tt.Compose` でテストもできる）、VoiceOver / Orca / Narrator 向けのアクセシビリティの木。違うのは「OS の部品そのものか、OS らしく作り直したものか」 |
-| 同上 | GPU は `Shader`（Go 構文 → MSL/GLSL/HLSL）など一部だけで使う | mygo にも Go 構文のシェーダー（`ui/shader`）がある。mygo は画面全体も GPU で描く |
-| テスト（表） | mygo は `ui.NewTester` だけ | **実ウィンドウの E2E は automation プラグインで書ける**（`examples/counter/e2e_test.go`）。ただし Tester のテストをそのまま実ウィンドウで回すことはできず、別に書く |
-| 事前準備 | mygo は「Go さえあれば良い（Linux は GTK3）」 | 正しい。Linux は GTK 3 と WebKitGTK 4.1（Native UI だけなら配布物の依存から WebKitGTK を外せる: `linux.webview: false`） |
-| 事前準備（`.icon`） | nsgo は Xcode の actool が無いと `dev` も `build` も失敗 | mygo も `macos.icon` の Icon Composer `.icon` は **Xcode 26 以降の actool** でコンパイルするが、無いときは **メッセージを出してスキップし、PNG から作った `.icns` のまま続ける**。`mygo dev` はそもそも `.icns` で表示する。止まらない点が nsgo と違う |
-| 事前準備（画面収録の権限） | `app.Screenshot` は権限なしで撮れる | mygo の `tt.Image` / `ui.Render` / `win.CapturePage` / automation の `capture` も権限なしで撮れる。mygo は自分で描き直すので OS の画面キャプチャを使わない |
-| 対応表: `ui.Split` → `SidebarShell` | 開閉ボタン・幅変更・ヘッダーまで付く | mygo の `ui.Split` は幅変更（ドラッグと矢印キー）と、窓が狭いときに最初のペインが縮む動きまで。**サイドバーの開閉ボタンを持つ外枠の部品は無い**（`ui.Sidebar` は Finder のようなソースリストで、別もの）。開閉は自分で分岐して作る |
-| 対応表: `ui.List` | nsgo の `ui.List` で矢印キー・Home/End・ページキーの移動が付く | mygo の `ui.List` も `Selected` を渡すと **↑↓・Home/End（Page Up/Down は Linux と Windows だけ）** で選べ、`Label` で頭文字を打って選ぶこともできる。`Selection[K]` で複数選択（key で保持）もある。選択の変化は List の要素の `Changed()` |
-| 対応表: `ListState.Header` | `ui.List` には無いので Effect で飛ばす | mygo は **見出しの行を上に固定（sticky）** し、選択でも飛ばす。「移行するなら」で未検証とした sticky な見出しは mygo では最初から使えていた |
-| 対応表: `ui.Segmented`（件数） | nsgo は `Option.Count` で件数を出せる | mygo の `ui.Segmented` は文字列のラベルだけで件数の欄は無い（ラベルに含めるか、`ui.SegmentedBase` で自作する） |
-| 書いてみて 11（Segmented が狭いと重なる） | nsgo では等幅に縮んで文字が重なった | mygo では **重ならないが、はみ出した後ろのセグメントが切れて見えなくなる**。`ui.Render` で「All 812 / Claude Code 420 / Codex 211 / Devin 97 / OpenCode 84」を幅 600 と 240 で描いて確かめた（幅 240 では 3 つ目の途中で切れた）。セグメントは中身の幅で、等幅ではない。mygo 版の agent-history も狭いサイドバーでは同じ問題を抱えている（ドロップダウンの `ui.Select` はある） |
-| 対応表: `markdown.View` → `ui.TextView` | nsgo はコードのハイライト・ストリーミング表示まである | mygo の `ui/markdown` も **コードブロックのハイライト**（コードエディタと同じトークナイザ）と **ストリーミング**（`markdown.Stream`、トークンを一定の速さで見せる）、ブロックをまたいだ選択がある |
-| 対応表: `ui.Badge` / アイコン | nsgo は Badge と同梱の Lucide | mygo にも `ui.Badge` がある。アイコンは `ui.Icon` に SVG を渡す形で、**アイコン集は同梱しない**（Lucide などの SVG を embed する） |
-| 対応表: クリップボード | `cx.SetClipboard` なら差し替え不要（mygo は関数フィールドで差し替えた） | mygo も view から **`c.Services().WriteClipboard`** を使えば `tt.Clipboard()` で読め、差し替えが要らない（mygo 版の agent-history もそう書き換えた）。`mygo.Clipboard.WriteText` を Tester の中で呼ぶとテストが固まる |
-| テスト / 書いてみて 1（非同期のままテスト） | mygo 版は読み込みを同期に差し替えた | これは **mygo では本当にできない**。Tester には `Window.Update` に当たるものが無く、`WaitFor` のような待ち合わせも無い |
-| 書いてみて 3, 13（セレクタ） | nsgo は `text:` 部分一致・`"…"` 完全一致・正規表現・` >> ` の入れ子・`id:` | mygo の Tester は `Click` / `Find` が **表示文字列か `Label` の完全一致**、`HasText` が部分一致だけ。正規表現・入れ子・key での指定は無い（key で探せるのは automation の `act` / `tree`） |
-| 書いてみて 5, 6（行の使い回し、index の範囲外） | nsgo の List の行は使い回される | mygo は immediate mode で毎フレーム行を組み立てるので、この種の問題は起きない（同一性は `Key` で与える） |
-| 書いてみて 7（`SetTheme`） | ルートでテーマを設定しないと色が抜ける | mygo のテーマ（`c.Theme()`）は既定で OS のライト / ダークに追従し、設定は要らない |
-| 書いてみて 9（`nsgo check`） | Go だけのアプリでは失敗 | mygo の `go tool mygo vet` は Go だけのアプリでそのまま通る（`apps/agent-history`、`examples/counter` で確認。ビルド値の保持や goroutine へのキャプチャを調べる） |
-| 書いてみて 14（List が伸びて中でスクロールしない） | flex の最小高さで List が全行の高さまで伸びた | mygo 版の agent-history（`ui.Split` + `ui.List`）では起きていない（実データでスクロールも問題なかった）。mygo にも `MinHeight` / `Shrink` はあるが、指定しなくて済んだ |
-| 未検証: `-fps` / `-trace` | — | mygo はインスペクター（開発ビルドで F12 / Alt+Cmd+I）の Performance に各フレームの build / layout などの時間が出る。`MYGO_FRAME_STATS` で遅いフレームをログに出せる |
-| 未検証: hot reload | nsgo は TSX だけの変更ならその場で差し替え | mygo の `mygo dev` は Go や設定の変更で **作り直して再起動**（状態は消える）。`r` で手動の再ビルド |
-| 未検証: `-target web` / TSX | — | mygo は `mygo dev -web` で Native UI を WebAssembly + WebGL 2 でブラウザに出せる。TSX に相当するのは Web page 版（Vite + TS、`mygo.Bind` から型付きの TS クライアントを生成。Bun が要る） |
-
-この文書の記述で mygo について **誤っていたのは無く**、「nsgo の利点」として挙げたもののうち多くが mygo にもあった、というのが主な訂正点。逆に mygo に無い・弱いことが確かめられたのは、サイドバー開閉の外枠、Segmented の件数欄と狭いときの見え方、Tester での非同期の待ち合わせと柔軟なセレクタ、同じテストを実ウィンドウで回す仕組み、の 4 つ。
+| 見た目と入力 | 自前で描く。テキスト選択、IME、支援技術への対応も自前で実装している | OS の部品そのもの |
+| 同じテストを実ウィンドウで | できない。automation プラグインで別に書く | できる |
+| テストの待ち合わせとセレクタ | `tt.Frame()` を繰り返す。文字か `Label` の完全一致と Role | `WaitFor` がある。部分一致・正規表現・入れ子 |
+| サイドバー | `ui.Split` の `Collapsed` で畳める。ボタンやヘッダーは自分で置く | `ui.SidebarShell` に開閉ボタンとヘッダーまで付く |
+| List の見出し | `Header` で上に固定し、選択でも飛ばす | `ui.List` には無い |
+| 狭い所の Segmented | 後ろの選択肢が切れて見えない。`FillEqually()` なら等幅で省略記号になる。件数の欄は無い | 等幅に縮み、文字が重なる。件数の欄（`Count`）がある |
+| List の高さ | `s.Grow(1)` だけで親に収まる | `MinHeight: core.Pt(0)` も要る |
+| アイコン | SVG を渡す。アイコン集は同梱しない | Lucide を同梱 |
+| テーマ | 何もしなくても OS のライト / ダークに追従する | ルートで `cx.SetTheme(ui.Theme())` が要る |
+| 検査 | `go tool mygo vet` が Go だけのアプリで通り、signal の使い間違いも見つける | `nsgo check` は Go だけのアプリでは失敗する |
+| 開発中の更新 | `mygo dev` は作り直して再起動（状態は消える） | Go の変更は再起動、TSX だけの変更はその場で差し替え（未検証） |
+| ブラウザ | `mygo dev -web`（WebAssembly + WebGL 2） | `-target web`（DOM。未検証） |
+| Xcode が無いときの `.icon` | 飛ばして PNG のアイコンで続ける（ドキュメントより） | `dev` も `build` も失敗する |
 
 ## 未検証・次に試したいこと
 

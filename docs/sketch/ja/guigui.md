@@ -20,15 +20,15 @@
 
 | | mygo (Native UI) | nsgo | guigui |
 |---|---|---|---|
-| 描画 | 自前で GPU（Metal/D3D11/GL） | OS のネイティブビュー | **Ebitengine（GPU）で自前描画** |
-| UI の書き方 | `func view(c *ui.Context)` を毎フレーム呼ぶ。状態は普通の Go 変数 | component は 1 回だけ実行。`core.Signal` + `…Func`（SolidJS 風） | widget は保持される構造体。**`Build`（子の組み立て）→ `Layout`（配置）→ 入力 → `Tick`** が 1 tick（60/sec）。`Draw` はフレームごと |
-| 状態変更 → 画面 | イベントは `Clicked()` などを次の組み立てで問い合わせる。毎フレーム組み立てるので自動で反映 | signal の通知で `…Func` が再評価される | **ハンドラ内の変更は自動で rebuild**。ハンドラ外の変更は `WriteStateKey`（ハッシュ比較）か `RequestRebuild()` が要る |
-| 別 goroutine から | `win.Update(func(){...})` | `cx.Post(func(){...})` | **専用の経路は無い**。チャネル + `Tick` で受けて `RequestRebuild()`（試作はこの形） |
+| 描画 | 自前で GPU（Metal/D3D11/Vulkan） | OS のネイティブビュー | **Ebitengine（GPU）で自前描画** |
+| UI の書き方 | view は 1 回だけ実行。`ui.NewSignal` を読んでいる所だけ更新される | component は 1 回だけ実行。`core.Signal` + `…Func`（SolidJS 風） | widget は保持される構造体。**`Build`（子の組み立て）→ `Layout`（配置）→ 入力 → `Tick`** が 1 tick（60/sec）。`Draw` はフレームごと |
+| 状態変更 → 画面 | signal を `Set` すると、それを読んでいる所が更新される | signal の通知で `…Func` が再評価される | **ハンドラ内の変更は自動で rebuild**。ハンドラ外の変更は `WriteStateKey`（ハッシュ比較）か `RequestRebuild()` が要る |
+| 別 goroutine から | `c.Post(func(){...})` | `cx.Post(func(){...})` | **専用の経路は無い**。チャネル + `Tick` で受けて `RequestRebuild()`（試作はこの形） |
 | テスト | `ui.NewTester`（ウィンドウ無し）+ automation プラグインで実ウィンドウ E2E | `nsgotest`（ウィンドウ無し）+ 同じテストを `nsgo test -target` で実ウィンドウ | **ウィジェット単体のテスト基盤は無い**。アプリ丸ごとなら Ebitengine の `exp/vmhost` でヘッドレスに tick 駆動・入力注入・フレーム取得ができる（下記） |
 | 設定ファイル・CLI | `mygo.json`（無くてもよい）+ `mygo dev/build/vet` | `nsgo.yaml` 必須 + `nsgo dev/build/test` | **無し**。`go run` / `go build` するだけ（`guigui.Run(root, &guigui.RunOptions{Title, WindowSize, ...})`） |
-| 依存 | Go のみ（Linux は GTK3） | macOS は Go のみ、Linux は GTK4 | **Go のみ**。ランタイムにディスプレイ（X11/Wayland）が要る |
+| 依存 | Go のみ（Linux は GTK 4.14 以上） | macOS は Go のみ、Linux は GTK4 | **Go のみ**。ランタイムにディスプレイ（X11/Wayland）が要る |
 
-「状態をハンドラ内で変えれば自動で組み立て直される」点は mygo の immediate mode に一番近いが、ツリーが保持される分、nsgo 寄りの「同一性・蓄積状態」を意識する場面がある（後述の落とし穴）。
+「状態をハンドラ内で変えれば自動で組み立て直される」のが guigui の特徴。mygo と nsgo は signal で変わる所だけを更新するのに対し、guigui は `Build` をやり直す。ツリーは保持されるので、「同一性・蓄積状態」を意識する場面はある（後述の落とし穴）。
 
 ## 事前準備
 
@@ -86,7 +86,7 @@ Background, Button, Text, TextInput, NumberInput, Checkbox, Toggle, RadioButton,
 
 ## agent-history を guigui で書いてみる
 
-mygo 版・nsgo 版と同じく、ドメイン（`internal/history`, `redact`, 各エージェント）はそのまま、UI だけ `apps/agent-history/guigui/main.go` に書き直した（約 1000 行、1 ファイル）。同じ go.mod に mygo / nsgo / guigui / ebiten が同居できた（purego が v0.11.2→v0.11.3 に上がるが、既存テストは全部通る）。
+mygo 版・nsgo 版と同じく、ドメイン（`internal/history`, `redact`, 各エージェント）はそのまま、UI だけ `apps/agent-history/guigui/main.go` に書き直した（約 1000 行、1 ファイル）。同じ go.mod に mygo / nsgo / guigui / ebiten が同居できた（互いのテストも通る）。
 
 ```sh
 go run ./apps/agent-history/guigui                     # 実データで起動
@@ -101,9 +101,9 @@ go run ./apps/agent-history/guigui -claude-root DIR …  # 保存先の指定は
 
 | 元 (mygo) | guigui での書き方 |
 |---|---|
-| `app` 構造体 + 毎フレーム描画 | `model` 構造体。`Root.Env` で `envKeyModel` 経由で配る。ハンドラ内の変更は自動 rebuild、goroutine の結果は `pending chan func(*model)` に入れて `Root.Tick` で適用 + `RequestRebuild()` |
+| signal と memo | `model` 構造体。`Root.Env` で `envKeyModel` 経由で配る。ハンドラ内の変更は自動 rebuild、goroutine の結果は `pending chan func(*model)` に入れて `Root.Tick` で適用 + `RequestRebuild()` |
 | `ui.Split`（幅変更つき 2 ペイン） | `LinearLayout` 水平（サイドバー `FixedSize(10u)` + 会話 `FlexibleSize(1)`）。サイドバーは `Panel` + `PanelStyleSide` + `Borders{End:true}` |
-| `ui.List` + `ListState`（`Header` 行、`Selected`、Key、タイプ選択） | `basicwidget.List[int]`。`ListItem.Header` の見出し行がそのままある。`SetItems` + `OnItemSelected`（index 返し）。選択の復元は `SelectItemByIndex`。複数選択・並べ替え・`KeyText` もあるが未使用 |
+| `ui.List`（`Header`、`Select`、`RowLabel`） | `basicwidget.List[int]`。`ListItem.Header` の見出し行がそのままある。`SetItems` + `OnItemSelected`（index 返し）。選択の復元は `SelectItemByIndex`。複数選択・並べ替え・`KeyText` もあるが未使用 |
 | セッション行（2 行の組み合わせ） | `ListItem.Content` に自作 `sessionRowWidget`（`Text` 2 個）。**行の色は自分で塗る決まり**（下記「書いてみて」3） |
 | `ui.SearchField` | `basicwidget.TextInput` + `SetPlaceholder` + `OnValueChanged`（毎文字で絞り込み） |
 | `ui.Select`（エージェント） | `basicwidget.Select[string]`。**`SetItemsByStrings` は Value を埋めない**ので `SetItems` で `{Text, Value}` を渡す（下記 1） |
@@ -113,7 +113,7 @@ go run ./apps/agent-history/guigui -claude-root DIR …  # 保存先の指定は
 | `ui.MenuButton`（3 択メニュー） | `basicwidget.Select[int]` をメニュー代わりに。先頭に見出し項目を置き、選ばれたら処理して選択を先頭に戻す（下記 5） |
 | `ui.Spinner` / ローディング | 無いので状態文の `Text` |
 | クリップボード | `clipboard.Write(clipboard.Contents{Text: …})`（Text/HTML/PNG の 3 形式対応） |
-| `win.Update`（goroutine → UI） | 上記の `pending` チャネル方式 |
+| `c.Post`（goroutine → UI） | 上記の `pending` チャネル方式 |
 | 絞り込みの件数・種類色・トースト | `TextStyle`（`SetScale`/`SetColor`/`SetBold`/`SetItalic`）+ `basicwidget.TextColorFromTint(context, AccentTintColor()/InfoTintColor()/…)` で色を揃える |
 
 ### 書いてみて分かったこと（落とし穴）
@@ -124,16 +124,16 @@ go run ./apps/agent-history/guigui -claude-root DIR …  # 保存先の指定は
 4. **`WidgetSlice` は `SetLen` しないと `At` が panic**（`index out of range`）。一覧の行を `[]sessionRowWidget` ではなく `WidgetSlice[*sessionRowWidget]` で持ち、Build のたびに `SetLen(len(rows))` → `At(i)` で使う。
 5. **メニュー代わりの `Select`** は「先頭に見出し用の選択肢」を置き、実選択肢が選ばれたら処理して `SelectItemByIndex(0)` に戻す形で作れる。ただし **`Unselectable: true` の項目は `SelectItemByIndex` でも選べない**（空欄になる）ので、見出し項目は普通に選べる項目にしておき、ハンドラ側で `Value < 0` を無視する。
 6. **`Checkbox` にラベル文字は無い**。`Text` を横に置くパターン（gallery もそうしている）。文字を押しても切り替わらないのが惜しい。
-7. **goroutine → UI の専用経路が無い**。mygo の `win.Update` / nsgo の `cx.Post` に相当するものが見当たらず、`RequestRebuild()` も単にフラグを立てるだけ（別 goroutine からの呼び出しは規約上想定されていなさそう）。今回は「`chan func(*model)` に結果を送り、`Root.Tick` で drain して適用 → `RequestRebuild()`」にした。`Tick` はメインの update 上で走るので安全で、待ち時間も最悪 1 tick。`WriteStateKey` に世代カウンタを書く方式でもよいが、更新を検出する側も値の変更をメイン上で起こす必要があり、結果は同じになる。
+7. **goroutine → UI の専用経路が無い**。mygo の `c.Post` / nsgo の `cx.Post` に相当するものが見当たらず、`RequestRebuild()` も単にフラグを立てるだけ（別 goroutine からの呼び出しは規約上想定されていなさそう）。今回は「`chan func(*model)` に結果を送り、`Root.Tick` で drain して適用 → `RequestRebuild()`」にした。`Tick` はメインの update 上で走るので安全で、待ち時間も最悪 1 tick。`WriteStateKey` に世代カウンタを書く方式でもよいが、更新を検出する側も値の変更をメイン上で起こす必要があり、結果は同じになる。
 8. **`Measure` は「コンテンツの高さ」を親が聞くためのもの**。`Panel` の中身 + `FixedWidthConstraints` で「この幅なら何 px か」を各 entryView に聞いて `FixedSize(h)` で縦に積む、という形で会話を組んだ。`LinearLayout` と `Measure` を共有する `layout()` ヘルパーのイディオム（SKILL 推奨）で `Layout` と `Measure` のずれを防げる。
 9. **`Build` の中で `context.Env` は自分（`w`）起点で解決する**。まだ誰にも add されていない widget 起点では `(nil,false)` が返る（SKILL 記載のとおり）。親の `Build` で新規作成した直後の子起点では引けないので、モデルは「`Build` が走っている widget 自身」を起点に引く。
 10. **`basicwidget.Text` はエディタ寄りの作り**で、`SetSelectable` / `SetEditable` / hotspot（`TextRange` に `OnHotspotDown` でクリック処理）まである。`TextInput` は単一行向けの薄いラッパー。検索欄は `OnValueChanged`（未 commit の変更でも来る）で毎文字絞り込める。
 11. **`List` の選択は「クリック」だけでなく**、ドキュメント上はキーボード移動・`KeyText` でのタイプ選択・並べ替え（`OnItemsMoved`）・行ごとの expander（`OnItemExpanderToggled`）まで組み込みである（試作では未使用）。
-12. **実行ファイルのサイズ**: `go build` で 48.6 MB（ドメイン込み、cjkfont 入り）。mygo 版 21.7 MB の倍以上ある。cjkfont の同梱フォントが大きいのが主因と思われる（外せばかなり小さくなるはずだが未検証）。
+12. **実行ファイルのサイズ**: `go build` で 48.6 MB（ドメイン込み、cjkfont 入り）。mygo 版 25.9 MB の 2 倍近い。cjkfont の同梱フォントが大きいのが主因と思われる（外せばかなり小さくなるはずだが未検証）。
 
 ### mygo / nsgo との比較所感
 
-- **書き味は mygo に近い**（「状態を変えれば組み立て直される」）が、ツリーが保持される分「widget の同一性」「蓄積状態のリセット」「`WriteStateKey` での変更検出」という nsgo 寄りの概念も出てくる。ライフサイクルの決まり（`Build` で bounds を読まない、`Layout` で設定しない、ハンドラは毎回登録）は SKILL.md に網羅されていて、それに沿えば素直に書けた。
+- **「状態を変えれば組み立て直される」書き味は素直**だが、ツリーが保持される分「widget の同一性」「蓄積状態のリセット」「`WriteStateKey` での変更検出」という概念も出てくる。mygo や nsgo のような signal は無いので、どこが変わるかを書き分けなくてよい代わりに、ハンドラの外での変更は自分で知らせる。ライフサイクルの決まり（`Build` で bounds を読まない、`Layout` で設定しない、ハンドラは毎回登録）は SKILL.md に網羅されていて、それに沿えば素直に書けた。
 - **不足しているものの筆頭は Markdown 表示**（agent-history のような本文が多いビューアでは結構効く）。`Text` のリッチスタイル（`SetOverrideStylesInRange`）と hotspot を組み合わせれば自前で組める余地はあるが、mygo の `markdown.View` / nsgo の `ui.TextView` のような一発の部品は無い。
 - **ウィンドウ・メニュー・トレイなど「デスクトップの殻」は素の Ebitengine 側**の機能になる（`ebiten.SetWindowTitle` 等）。mygo のようなアプリ層 API（トレイ、通知、ダイアログ、更新配布）は無く、`guigui.Run` も `RunOptions{Title, WindowSize, WindowMinSize, WindowMaxSize, WindowFloating, AppScale, ApplePressAndHoldDelegated, RunGameOptions}` の薄いラッパー。ファイルダイアログは別の `hajimehoshi/dialog` パッケージが go.mod に入っている。
 - **ツール類は最小**: `dev` / `build` / `vet` / インスペクター相当は無い（`internal/vettool` は errcheck の multichecker をまとめただけ）。その代わり `go run` で完結し、デバッグは `GUIGUI_DEBUG` のログ系と vmhost のスクショ/入力で回す。
