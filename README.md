@@ -32,5 +32,6 @@ go tool mygo build apps/agent-history  # .app / .dmg を作る
 - [mygo-examples.md](docs/sketch/ja/mygo-examples.md): examples やアプリを作って分かったこと
 - [mygo-testing.md](docs/sketch/ja/mygo-testing.md): mygo のテストの仕方（Tester と automation プラグインでの実ウィンドウ E2E）とスクリーンキャプチャ。nsgo との比較
 - [mygo-custom-widgets.md](docs/sketch/ja/mygo-custom-widgets.md): mygo に無い部品の作り方（Draw・入力・base・アクセシビリティ）と、作って動かした記録
+- [mygo-v1.md](docs/sketch/ja/mygo-v1.md): mygo 1.0 beta の調査メモ（0.x との違い、長い本文の表示、はまりどころ、計測）
 - [guigui.md](docs/sketch/ja/guigui.md): guigui（Ebitengine 上の GUI フレームワーク）の調査と agent-history の試作。mygo / nsgo との比較
 
