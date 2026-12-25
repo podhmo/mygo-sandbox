@@ -4,85 +4,95 @@
 package main
 
 import (
-	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// item のうち後から変わる done だけを signal にする。
+// こうすると、チェックしても行は作り直されず、done を読む所だけが更新される。
 type item struct {
 	id    int
 	title string
-	done  bool
+	done  *ui.Signal[bool]
 }
 
 type app struct {
-	input  string
-	items  []item
+	input  *ui.Signal[string]
+	items  *ui.Signal[[]*item]
 	nextID int
 }
 
+func newApp() *app {
+	return &app{
+		input: ui.NewSignal(""),
+		// スライスは == で比べられないので NewSignalFunc。nil は「Set のたびに知らせる」
+		items: ui.NewSignalFunc([]*item(nil), nil),
+	}
+}
+
 func (a *app) add() {
-	title := strings.TrimSpace(a.input)
+	title := strings.TrimSpace(a.input.Peek())
 	if title == "" {
 		return
 	}
 	a.nextID++
-	a.items = append(a.items, item{id: a.nextID, title: title})
-	a.input = ""
+	it := &item{id: a.nextID, title: title, done: ui.NewSignal(false)}
+	a.items.Update(func(items []*item) []*item { return append(items, it) })
+	a.input.Set("")
 }
 
-func (a *app) remaining() int {
-	n := 0
-	for _, it := range a.items {
-		if !it.done {
-			n++
+func (a *app) remove(it *item) {
+	a.items.Update(func(items []*item) []*item {
+		return slices.DeleteFunc(slices.Clone(items), func(x *item) bool { return x == it })
+	})
+}
+
+func (a *app) view() {
+	total := ui.NewMemo(func() int { return len(a.items.Get()) })
+	remaining := ui.NewMemo(func() int {
+		n := 0
+		for _, it := range a.items.Get() {
+			if !it.done.Get() {
+				n++
+			}
 		}
-	}
-	return n
-}
+		return n
+	})
 
-func (a *app) view(c *ui.Context) {
-	ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-		ui.Text(c, "Todo").FontSize(22).Bold()
+	ui.Column().Style(s.Size(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+		ui.Text("Todo").Style(s.FontSize(22), s.FontWeight(s.Bold))
 
-		ui.Row(c).Gap(8).Children(func() {
-			// Enter (Submitted) でもボタンでも追加できる
-			if ui.TextInput(c.Key("input"), &a.input).Placeholder("What needs to be done?").AutoFocus().Grow(1).Submitted() {
-				a.add()
-			}
-			if ui.PrimaryButton(c.Key("add"), "Add").Disabled(strings.TrimSpace(a.input) == "").Clicked() {
-				a.add()
-			}
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			// Enter (OnSubmit) でもボタンでも追加できる。
+			// Placeholder や OnSubmit は入力欄だけのメソッドなので、Style などより先に呼ぶ
+			ui.TextInput(a.input).Placeholder("What needs to be done?").OnSubmit(a.add).AutoFocus().Style(s.Grow(1))
+			ui.PrimaryButton("Add").OnClick(a.add).
+				Disabled(func() bool { return strings.TrimSpace(a.input.Get()) == "" })
 		})
 
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Gap(6).Children(func() {
-				removed := -1
-				for i := range a.items {
-					it := &a.items[i]
-					// ループ内の要素は Key で同一性を与える
-					ui.Row(c.Key(it.id)).Gap(8).Children(func() {
-						ui.Checkbox(c.Key("done"), &it.done, it.title).Grow(1)
-						if ui.Button(c.Key("del"), "Delete").Label("Delete "+it.title).Clicked() {
-							removed = i
-						}
+		ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Gap(6)).Children(func() {
+				// view は 1 回しか動かないので、増減する行は for ではなく ui.For で並べる
+				ui.For(a.items, func(it *item) int { return it.id }, func(it *item) {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Checkbox(it.done, it.title).Style(s.Grow(1))
+						ui.Button("Delete").Label("Delete " + it.title).OnClick(func() { a.remove(it) })
 					})
-				}
-				if removed >= 0 {
-					a.items = append(a.items[:removed], a.items[removed+1:]...)
-				}
+				})
 			})
 		})
 
-		ui.Text(c, fmt.Sprintf("%d / %d remaining", a.remaining(), len(a.items))).TextColor(c.Theme().TextMuted)
+		ui.Textf("%d / %d remaining", remaining, total).Style(s.TextColor(s.Palette.TextMuted))
 	})
 }
 
 func main() {
-	a := &app{}
+	a := newApp()
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:   "Todo",

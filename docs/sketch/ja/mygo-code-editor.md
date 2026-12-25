@@ -1,26 +1,12 @@
-# mygo 1.0 beta の調査メモ（ファイルビューアの移植から）
+# mygo のコードエディタで長い本文を表示する
 
-ブラウザ UI のファイルビューア [folio](https://github.com/podhmo/folio) の本文表示を mygo の native UI で書き直してみて、分かったことの記録。[mygo.md](./mygo.md) など他のメモは v0.7.4（immediate mode）が対象で、UI の書き方は 1.0 と互換がない。
+ブラウザ UI のファイルビューア [folio](https://github.com/podhmo/folio) の本文表示を mygo の native UI（`ui/editor`）で書いてみて、分かったことの記録。mygo の書き方は [mygo.md](./mygo.md)、テストの仕方は [mygo-testing.md](./mygo-testing.md)。
 
 - 環境: Ubuntu 24.04 (amd64), Go 1.27.5, mygo v1.0.0-beta.16、Xvfb の仮想画面、GPU なし
 - 日付: 2026-12-25
-- 一次資料: モジュール同梱の `docs/ui/migration.md`（0.x からの変更）, `views.md`, `data.md`, `code-editor.md`, `testing.md`
+- 一次資料: モジュール同梱の `docs/ui/code-editor.md`, `text.md`, `list.md`
 - コード: folio の [`claude/project-thread-ei0ofk` ブランチ](https://github.com/podhmo/folio/tree/claude/project-thread-ei0ofk)の `gui*.go`
 - macOS と Windows はビルドが通ることだけを確認した。実行はしていない
-
-## 0.x との違い
-
-| | v0.7.4 | 1.0 beta |
-|---|---|---|
-| view | `func(c *ui.Context)` が毎フレーム動く | `func()` が **一度だけ** 動き、signal に結びつけた所だけが更新される |
-| 状態 | 普通の変数 | `ui.NewSignal`。`Get` は追跡し、`Peek` は追跡しない |
-| イベント | `if ui.Button(c, "x").Clicked()` | `ui.Button("x").OnClick(func() {...})` |
-| 見た目 | `.Padding(8).Gap(4)` | `.Style(s.Padding(8), s.Gap(4))`（`style` パッケージ） |
-| 別 goroutine から | `win.Update` | view の中で `c := ui.Current()` を取っておき `c.Post` |
-| Linux の依存 | GTK 3 | **GTK 4.14 以上**（Ubuntu 24.04 は `libgtk-4-1`）。無いと起動時に終了する |
-
-- バージョンは v0.7.4（11/1）→ v0.11.1（12/2）→ v1.0.0-beta.1（12/7）→ beta.16（12/25）。`@latest` は正式版を優先するので v0.11.1 になる。1.0 を試すにはバージョンを明示する。
-- `mygo migrate-ui` が機械的な書き換えをする。このリポジトリの例ではまだ試していない。
 
 ## 長い本文は List ではなくコードエディタに載せる
 
@@ -47,12 +33,8 @@
 
 ## テスト
 
-- `ui.NewTester(view, w, h)` は 1.0 でも使える。`c.Post` は `tt.Frame()` で流れるので、**goroutine で読み込む処理を差し替えずにテストできた**（終わるまで `tt.Frame()` を繰り返す）。v0.7.4 では差し替えが必要だった
-- `tt.Untracked()`（追跡されない `Get`）と `tt.OwnedWrites()`（書いてはいけない所での `Set`）を最後に確かめると、signal の使い間違いが見つかる
-- `tt.Type` は入力欄に文字を入れる。ショートカットは `tt.Key(ui.Shift, ui.KeyJ)` で送る
-- 実際の窓は `plugins/automation` で操作する。`idle` メソッドで描画が落ち着くまで待てる。`input` は OS の入力経路を通り、ドラッグ選択と Ctrl+C、Ctrl+V まで確かめられた
-- CI やコンテナでは `xvfb-run` で動く。D-Bus が無いという警告は出るが支障はなかった
-- `go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.16 vet .` は go.mod に tool を足さなくても動く
+- 選択とコピーは automation の `input` で確かめられた（ドラッグで選択し、Ctrl+C、Ctrl+V）。OS の入力と同じ経路を通る
+- `tt.Type` は入力欄に文字を入れるもの。ショートカットは `tt.Key(ui.Shift, ui.KeyJ)` で送る
 
 ## 計測
 

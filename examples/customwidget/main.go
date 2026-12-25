@@ -10,67 +10,77 @@ import (
 	"math"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/podhmo/mygo-sandbox/examples/customwidget/widget"
 )
 
 type app struct {
-	volume, tone float64
-	changes      int // Knob の Changed() が true になった回数
+	volume, tone *ui.Signal[float64]
+	changes      int // Knob の OnChange が呼ばれた回数
 
-	days     []float64
-	selected int
+	days              []float64
+	selected, hovered *ui.Signal[int]
 
-	tags map[string]*bool
+	tags map[string]*ui.Signal[bool]
 }
 
 var tagNames = []string{"go", "ui", "gpu", "a11y"}
 
 func newApp() *app {
-	a := &app{volume: 0.3, tone: 0.7, selected: -1, tags: map[string]*bool{}}
+	a := &app{
+		volume: ui.NewSignal(0.3), tone: ui.NewSignal(0.7),
+		selected: ui.NewSignal(-1), hovered: ui.NewSignal(-1),
+		tags: map[string]*ui.Signal[bool]{},
+	}
 	for i := range 7 * 20 {
 		a.days = append(a.days, (1+math.Sin(float64(i)*0.37)*math.Cos(float64(i)*0.11))/2)
 	}
 	for _, name := range tagNames {
-		a.tags[name] = new(bool)
+		a.tags[name] = ui.NewSignal(false)
 	}
 	return a
 }
 
-func (a *app) view(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Fill().Padding(20).Gap(20).Children(func() {
-		ui.Text(c, "Knob").Bold()
-		ui.Row(c).Gap(24).Children(func() {
+var (
+	heading = s.FontWeight(s.Bold)
+	muted   = s.TextColor(s.Palette.TextMuted)
+)
+
+func (a *app) view() {
+	ui.Column().Style(s.Size(s.Fill), s.Padding(20), s.Gap(20)).Children(func() {
+		ui.Text("Knob").Style(heading)
+		ui.Row().Style(s.Gap(24)).Children(func() {
+			// 並びが変わらないものは普通の for でよい
 			for _, k := range []struct {
 				name string
-				v    *float64
-			}{{"Volume", &a.volume}, {"Tone", &a.tone}} {
+				v    *ui.Signal[float64]
+			}{{"Volume", a.volume}, {"Tone", a.tone}} {
 				// 下の「Volume 30%」の幅は数字で変わるので、列の幅を固定しないと
 				// 左のつまみを回すたびに右の列が左右にずれる。
-				ui.Column(c).Width(100).Gap(4).Children(func() {
-					if widget.Knob(c.Key(k.name), k.v, k.name).Changed() {
-						a.changes++
-					}
-					ui.Textf(c, "%s %.0f%%", k.name, *k.v*100).TextColor(t.TextMuted)
+				ui.Column().Style(s.Width(100), s.Gap(4)).Children(func() {
+					widget.Knob(k.v, k.name).OnChange(func() { a.changes++ }).Key(k.name)
+					ui.Text(func() string { return fmt.Sprintf("%s %.0f%%", k.name, k.v.Get()*100) }).Style(muted)
 				})
 			}
 		})
 
-		ui.Text(c, "Heatmap").Bold()
-		_, hovered := widget.Heatmap(c.Key("activity"), a.days, &a.selected, "Activity")
-		info := "hover or click a cell"
-		if i := hovered; i >= 0 {
-			info = fmt.Sprintf("hover: week %d day %d = %.2f", i/7+1, i%7+1, a.days[i])
-		} else if i := a.selected; i >= 0 {
-			info = fmt.Sprintf("selected: week %d day %d = %.2f", i/7+1, i%7+1, a.days[i])
-		}
-		ui.Text(c, info).TextColor(t.TextMuted)
+		ui.Text("Heatmap").Style(heading)
+		widget.Heatmap(a.days, a.selected, a.hovered, "Activity").Key("activity")
+		ui.Text(func() string {
+			if i := a.hovered.Get(); i >= 0 {
+				return fmt.Sprintf("hover: week %d day %d = %.2f", i/7+1, i%7+1, a.days[i])
+			}
+			if i := a.selected.Get(); i >= 0 {
+				return fmt.Sprintf("selected: week %d day %d = %.2f", i/7+1, i%7+1, a.days[i])
+			}
+			return "hover or click a cell"
+		}).Style(muted)
 
-		ui.Text(c, "Chip (ToggleBase)").Bold()
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Text("Chip (ToggleBase)").Style(heading)
+		ui.Row().Style(s.Gap(8)).Children(func() {
 			for _, name := range tagNames {
-				widget.Chip(c.Key(name), a.tags[name], name)
+				widget.Chip(a.tags[name], name).Key(name)
 			}
 		})
 	})

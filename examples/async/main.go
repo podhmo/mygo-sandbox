@@ -1,4 +1,4 @@
-// async: 別 goroutine の処理結果を Window.Update で UI に反映する例。
+// async: 別 goroutine の処理結果を Context.Post で UI に反映する例。
 //
 //	go run ./examples/async
 package main
@@ -8,55 +8,64 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type app struct {
-	loading bool
-	result  string
-	now     time.Time
-
-	// fetch は重い処理の代わり。完了時に done をメインスレッドで呼ぶ想定。
-	// テストでは同期実装に差し替える。
-	fetch func(done func(string))
+	// fetch は重い処理の代わり。別 goroutine で呼ぶ。
+	fetch func() string
 }
 
-func (a *app) view(c *ui.Context) {
-	// c.After(d) で d 後に再描画を予約できる (時計など)
-	a.now = c.Now()
-	c.After(time.Second)
+func (a *app) view() {
+	// ui.Current() は view の中 (メインスレッド) で取り、goroutine にはこの c を渡す
+	c := ui.Current()
 
-	ui.Column(c).Fill().Center().Gap(12).Children(func() {
-		ui.Text(c, a.now.Format("15:04:05")).FontSize(28).Bold()
-		if ui.PrimaryButton(c.Key("fetch"), "Fetch").Disabled(a.loading).Clicked() {
-			a.loading = true
-			a.result = ""
-			a.fetch(func(s string) {
-				a.loading = false
-				a.result = s
+	// 時計: c.After(d, fn) は d 後に fn を 1 回だけ呼ぶので、次の予約も自分でする
+	now := ui.NewSignal(c.Now())
+	var tick func()
+	tick = func() {
+		now.Set(c.Now())
+		c.After(time.Second, tick)
+	}
+	c.After(time.Second, tick)
+
+	loading := ui.NewSignal(false)
+	result := ui.NewSignal("")
+	// 「開始 → 読み込み中 → 結果」を素直に書いた形。引数が変わるたびに取り直す、
+	// 途中で取り消す、失敗を表示する、まで要るなら ui.NewAsync がある。
+	start := func() {
+		loading.Set(true)
+		result.Set("")
+		go func() {
+			got := a.fetch()
+			// signal はメインスレッドのもの。別 goroutine からは必ず Post 経由で変える
+			c.Post(func() {
+				loading.Set(false)
+				result.Set(got)
 			})
-		}
-		if a.loading {
-			ui.Spinner(c).Label("Loading")
-		} else if a.result != "" {
-			ui.Text(c, a.result)
-		}
+		}()
+	}
+
+	ui.Column().Style(s.Size(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+		ui.Text(func() string { return now.Get().Format("15:04:05") }).Style(s.FontSize(28), s.FontWeight(s.Bold))
+		ui.PrimaryButton("Fetch").Disabled(loading).OnClick(start)
+		// view は 1 回しか動かないので、出し分けは if ではなく ui.Show
+		ui.Show(loading, func() {
+			ui.Spinner().Label("Loading")
+		}, func() {
+			ui.Show(func() bool { return result.Get() != "" }, func() { ui.Text(result) })
+		})
 	})
 }
 
 func main() {
-	a := &app{}
+	a := &app{fetch: func() string {
+		time.Sleep(1500 * time.Millisecond) // 重い処理のつもり
+		return "fetched at " + time.Now().Format("15:04:05")
+	}}
 	mygo.App.WhenReady(func() {
-		var win *mygo.Window
-		a.fetch = func(done func(string)) {
-			go func() {
-				time.Sleep(1500 * time.Millisecond) // 重い処理のつもり
-				s := "fetched at " + time.Now().Format("15:04:05")
-				// 別 goroutine から状態を変えるときは必ず Update 経由 (メインスレッドで実行 + 再描画)
-				win.Update(func() { done(s) })
-			}()
-		}
-		win = mygo.NewWindow(mygo.WindowOptions{
+		mygo.NewWindow(mygo.WindowOptions{
 			Title:   "Async",
 			Width:   320,
 			Height:  240,

@@ -1,16 +1,17 @@
 // Package widget は mygo に無い部品を自前で作る例。
 //
 // mygo のカスタム widget は「新しい型を実装して登録する」ものではなく、
-// 既存の要素（ui.Box など）を組み立てて返す関数として書く。
-// 要素の上に Painter で絵を描き（Draw）、入力は要素に問い合わせ
-// （Dragged / PointerPosition / Shortcut / Clicked）、
-// 値が変わったら SetChanged で Changed() に伝える。
+// 既存の要素（ui.Box など）を組み立てて返す関数として書く。関数は部品を
+// 作るときに 1 回だけ動く。値は signal で受け取り、要素の上に Painter で
+// 絵を描き（Draw）、入力はコールバック（OnPointer / OnKey / OnClick）で受け、
+// 値を変えたら SetChanged で呼ぶ側の OnChange に伝える。
 package widget
 
 import (
 	"fmt"
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,75 +21,98 @@ const (
 	knobSweep = 1.5 * math.Pi  // 270 度
 )
 
-// Knob は *v（0〜1）を回して変えるつまみ。mygo の Slider に当たるものの
+// Knob は v（0〜1）を回して変えるつまみ。mygo の Slider に当たるものの
 // 円形版で、mygo 自身には無い。
 //
 //   - 上下にドラッグすると変わる（上で増える）。150 DIP で 0 から 1 まで
 //   - フォーカス中は矢印キーで 0.05 ずつ、Home / End で端まで
 //   - 支援技術には Slider として見える（Role / Label / Range / Step）
 //
-// 返した要素の Changed() は、この組み立てで値が変わったら true になる。
-// 状態を持つので、呼ぶ側で c.Key(...) を付けてから渡す。
-func Knob(c *ui.Context, v *float64, label string) ui.Element {
+// 返した要素の OnChange は、利用者の操作で値が変わったときに呼ばれる
+// （アプリが v を Set したときには呼ばれない）。
+func Knob(v *ui.Signal[float64], label string) ui.Element {
 	const size, step = 64, 0.05
-	t := c.Theme()
 
-	old := *v
-	box := ui.Box(c).Size(size, size).
+	box := ui.Box().
+		BaseStyle(s.Of(s.Size(size), s.Cursor(s.CursorResizeNS))).
 		Focusable().
 		FocusRing(false). // 四角いリングでなく、円のリングを自分で描く
-		Cursor(ui.CursorResizeNS).
 		Role(ui.RoleSlider).
-		Label(label)
+		Label(label).
+		Range(0, 1, v).
+		Step(step).
+		Value(func() string { return fmt.Sprintf("%.0f%%", v.Get()*100) })
 
-	// 入力: ドラッグと、フォーカス中のキー。どれも「前の組み立てから
-	// 何が起きたか」をこの場で問い合わせる（immediate mode）。
-	if _, dy, ok := box.Dragged(); ok {
-		*v -= float64(dy) / 150
+	set := func(to float64) {
+		to = min(max(to, 0), 1)
+		if to != v.Peek() {
+			v.Set(to)
+			box.SetChanged()
+		}
 	}
-	switch {
-	case box.Shortcut(0, ui.KeyUp), box.Shortcut(0, ui.KeyRight):
-		*v += step
-	case box.Shortcut(0, ui.KeyDown), box.Shortcut(0, ui.KeyLeft):
-		*v -= step
-	case box.Shortcut(0, ui.KeyHome):
-		*v = 0
-	case box.Shortcut(0, ui.KeyEnd):
-		*v = 1
-	}
-	*v = min(max(*v, 0), 1)
-	if *v != old {
-		box.SetChanged()
-	}
-	box.Range(0, 1, *v).Step(step).Value(fmt.Sprintf("%.0f%%", *v*100))
 
-	// 描画: Draw の関数は 1 フレームに何回か呼ばれることがあるので、
-	// 描くだけにする。値はここで写しておく（*v を後から読まない）。
-	value := float32(*v)
-	accent := t.Accent
-	if box.Pressed() {
-		accent = t.AccentPressed
-	} else if box.Hovered() {
-		accent = t.AccentHover
-	}
-	focused := box.FocusVisible()
+	// 押している間は、ポインタが要素の外に出ても PointerMove が届く。
+	dragging, lastY := false, float32(0)
+	box.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			dragging, lastY = ev.Button == 0, ev.Y
+		case ui.PointerMove:
+			if dragging {
+				set(v.Peek() - float64(ev.Y-lastY)/150)
+				lastY = ev.Y
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			dragging = false
+		}
+	})
+	box.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Mods != 0 {
+			return false
+		}
+		switch ev.Key {
+		case ui.KeyUp, ui.KeyRight:
+			set(v.Peek() + step)
+		case ui.KeyDown, ui.KeyLeft:
+			set(v.Peek() - step)
+		case ui.KeyHome:
+			set(0)
+		case ui.KeyEnd:
+			set(1)
+		default:
+			return false
+		}
+		return true
+	})
+
+	// Draw は signal を追跡しない。Peek で読み、変わったら Effect から描き直しを頼む。
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		value := float32(v.Peek())
+		accent := s.Palette.Accent
+		if p.Pressed() {
+			accent = s.Palette.AccentPressed
+		} else if p.Hovered() {
+			accent = s.Palette.AccentHover
+		}
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		radius := r.W/2 - 6
-		p.StrokePath(arc(cx, cy, radius, 0, 1), 5, t.Border)
+		p.StrokePath(arc(cx, cy, radius, 0, 1), 5, s.Palette.Border)
 		if value > 0 {
 			p.StrokePath(arc(cx, cy, radius, 0, value), 5, accent)
 		}
 		// 中の円と、今の値を指す線
-		p.FillPath((&ui.Path{}).Circle(cx, cy, radius-8), t.Surface)
+		p.FillPath((&ui.Path{}).Circle(cx, cy, radius-8), s.Palette.Surface)
 		a := knobStart + knobSweep*float64(value)
 		x := cx + (radius-12)*float32(math.Cos(a))
 		y := cy + (radius-12)*float32(math.Sin(a))
-		p.StrokePath((&ui.Path{}).MoveTo(cx, cy).LineTo(x, y), 3, t.Text)
-		if focused {
-			rr := r.W / 2
-			p.FocusRing(r, [4]float32{rr, rr, rr, rr})
+		p.StrokePath((&ui.Path{}).MoveTo(cx, cy).LineTo(x, y), 3, s.Palette.Text)
+		if box.FocusVisible() {
+			p.FocusRing(r, r.W/2)
 		}
+	})
+	ui.Effect(func() {
+		v.Get()
+		box.Repaint()
 	})
 	return box
 }

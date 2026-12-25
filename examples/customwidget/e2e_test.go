@@ -71,7 +71,6 @@ func (c *client) tree() []node {
 func start(t *testing.T) *client {
 	t.Helper()
 	dir := t.TempDir()
-	// メニューのアプリ名は実行ファイル名（mygo.json が無いとき）になる。
 	bin := filepath.Join(dir, "customwidget")
 	build := exec.Command("go", "build", "-tags", "e2e", "-o", bin, ".")
 	build.Stderr = os.Stderr
@@ -86,6 +85,9 @@ func start(t *testing.T) *client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		// メニューの Quit は macOS にしか無い（Linux の窓にはメニューバーが無い）ので、
+		// シグナルで終わらせる。Windows では届かず、下の Kill になる。
+		cmd.Process.Signal(os.Interrupt)
 		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 		select {
@@ -211,7 +213,6 @@ func TestCustomWidgetsE2E(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c.call("menu", map[string]any{"path": []string{"customwidget", "Quit customwidget"}})
 }
 
 func deref(p *float64) any {
